@@ -40,7 +40,7 @@ async function extractClaim(text) {
 const TRUSTED = ['who.int','cdc.gov','nih.gov','nasa.gov','fda.gov','isro.gov.in','pib.gov.in','gov.in','nic.in',
   'snopes.com','factcheck.org','politifact.com','boomlive.in','altnews.in','newschecker.in','factly.in',
   'vishvasnews.com','thequint.com','reuters.com','apnews.com','bbc.com','bbc.co.uk','thehindu.com',
-  'indianexpress.com','aljazeera.com','nature.com','sciencedirect.com','who.int','unicef.org','cancer.org','cancer.gov'];
+  'indianexpress.com','aljazeera.com','nature.com','sciencedirect.com','who.int','unicef.org','cancer.org','cancer.gov','indiatoday.in','ndtv.com','timesofindia.indiatimes.com','hindustantimes.com','fullfact.org','newsmeter.in','theprint.in','thewire.in','scroll.in','hmrl.co.in'];
 
 function isTrusted(url) {
   try {
@@ -166,22 +166,35 @@ Rules:
 - If only low-quality sources address it, answer "Unverified". Never guess.
 - Confidence "High" only when several Trusted or Fact-check sources agree.
 - Write the explanation in ${langName}, 2-4 simple sentences, saying what the sources report.
+- direct_evidence: answer "yes" ONLY if at least one source specifically reports on THIS exact claim (confirms or debunks it). Sources that merely discuss a related topic count as "no". If "no", the verdict MUST be "Unverified".
+- The verdict must agree with your explanation. If your explanation says sources do not confirm or deny the claim, the verdict is "Unverified".
 - Set scam_like to true if the text looks like a scam message (lottery, OTP request, fake job, phishing link), else false.
-Reply ONLY as JSON: {"verdict":"True|False|Misleading|Unverified","confidence":"High|Medium|Low","explanation":"...","scam_like":true|false,"used":[<numbers of the sources you relied on>]}`
+Reply ONLY as JSON, with keys in exactly this order: {"direct_evidence":"yes|no","explanation":"...","verdict":"True|False|Misleading|Unverified","confidence":"High|Medium|Low","scam_like":true|false,"used":[<numbers of the sources you relied on>]}`
           },
           { role: 'user', content: `CLAIM: ${claim}\n\nSOURCES:\n${sourceText}` }
         ]
       });
 
       const j = parseJson(out) || {};
-      const verdict = VERDICTS.includes(j.verdict) ? j.verdict : 'Unverified';
+      let verdict = VERDICTS.includes(j.verdict) ? j.verdict : 'Unverified';
+      let confidence = ['High', 'Medium', 'Low'].includes(j.confidence) ? j.confidence : 'Low';
       const used = (Array.isArray(j.used) ? j.used : [])
         .map(n => sources[Number(n) - 1]).filter(Boolean);
+
+      // Safety guard 1: a verdict needs a source that directly addresses THIS claim
+      if (verdict !== 'Unverified' && String(j.direct_evidence).toLowerCase() !== 'yes') {
+        verdict = 'Unverified';
+      }
+      // Safety guard 2: "Unverified" is never shown as confident
+      if (verdict === 'Unverified') confidence = 'Low';
+      // Safety guard 3: High confidence needs at least one trusted source
+      const hasTrusted = used.some(s => s.kind === 'Trusted' || s.kind === 'Fact-check');
+      if (confidence === 'High' && !hasTrusted) confidence = 'Medium';
 
       result = {
         claim,
         verdict,
-        confidence: ['High', 'Medium', 'Low'].includes(j.confidence) ? j.confidence : 'Low',
+        confidence,
         explanation: String(j.explanation || 'Could not produce an explanation.'),
         scamLike: j.scam_like === true,
         // Links come from the real search results, never from AI-written text
